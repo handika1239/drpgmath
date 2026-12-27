@@ -22,6 +22,8 @@ fs.renameSync(root, '_site');
 const base = (process.env.BASE_PATH || '').replace(/\/+$/, '');
 const site = '_site';
 const assets = path.join(site, 'assets');
+const NAME = 'Dika Math'; // nama game, samakan dengan APP_NAME di apk.mjs
+if (!fs.existsSync('icon.png')) fail('File icon.png tidak ditemukan di halaman utama repo.');
 const read = f => fs.readFileSync(f, 'utf8');
 const js = fs.readdirSync(assets).filter(f => f.endsWith('.js')).map(f => path.join(assets, f));
 const css = fs.readdirSync(assets).filter(f => f.endsWith('.css')).map(f => path.join(assets, f));
@@ -46,6 +48,13 @@ function patch(label, files, pattern, replacement) {
 }
 
 const html = path.join(site, 'index.html');
+// Nama dan foto game
+patch('judul halaman', [html], /<title>[^<]*<\/title>/, `<title>${NAME}</title>`);
+patch('nama di dalam game', js, /`RPG Math`/g, () => `\`${NAME}\``);
+patch('ikon halaman', [html], /<link rel="icon"[^>]*>/, '<link rel="icon" type="image/png" href="./icon.png" />\n<link rel="apple-touch-icon" href="./icon.png" />');
+fs.copyFileSync('icon.png', path.join(site, 'icon.png'));
+fs.rmSync(path.join(site, 'icon.svg'), { force: true });
+
 patch('aset di index.html', [html], /(src|href)="\.?\/(?!\/)/g, (_, a) => `${a}="${base}/`);
 
 if (base) {
@@ -64,7 +73,8 @@ if (fs.existsSync(manifestFile)) {
   const manifest = JSON.parse(read(manifestFile));
   const abs = p => base + '/' + p.replace(/^\.?\//, '');
   manifest.start_url = abs(manifest.start_url || '/');
-  for (const icon of manifest.icons || []) icon.src = abs(icon.src);
+  manifest.name = manifest.short_name = NAME;
+  manifest.icons = [{ src: abs('icon.png'), sizes: '512x512', type: 'image/png' }];
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2));
 }
 

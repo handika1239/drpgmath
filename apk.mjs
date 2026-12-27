@@ -1,10 +1,10 @@
-// Membuat APK Android RPG Math dari file .zip di repo ini. Dijalankan oleh GitHub Actions.
+// Membuat APK Android game dari file .zip di repo ini. Dijalankan oleh GitHub Actions.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 const APP_ID = 'io.github.handika1239.rpgmath'; // jangan diubah: ini identitas aplikasi di HP
-const APP_NAME = 'RPG Math';
+const APP_NAME = 'Dika Math'; // nama game, samakan dengan NAME di build.mjs
 const COLOR = '#090d28';
 const work = path.resolve('_apk');
 const run = process.env.GITHUB_RUN_NUMBER || '1';
@@ -31,6 +31,8 @@ function sh(label, cmd, args, options = {}) {
   return r.stdout;
 }
 
+if (!fs.existsSync('icon.png')) fail('File icon.png tidak ditemukan di halaman utama repo.');
+
 // 1. Ekstrak zip
 const zips = fs.readdirSync('.').filter(f => f.toLowerCase().endsWith('.zip'));
 if (zips.length !== 1) fail(`Harus ada tepat satu file .zip di halaman utama repo, ditemukan ${zips.length}.`);
@@ -49,13 +51,19 @@ fs.rmSync(path.join(www, '_redirects'), { force: true });
 
 // 2. Tautan di email konfirmasi dan reset password harus membuka situs web, bukan alamat internal APK
 let links = 0;
+let names = 0;
 for (const f of fs.readdirSync(path.join(www, 'assets')).filter(f => f.endsWith('.js'))) {
   const file = path.join(www, 'assets', f);
   const text = fs.readFileSync(file, 'utf8');
-  const next = text.replace(/location\.origin\+`\//g, () => (links++, `\`${site}/`));
+  const next = text.replace(/location\.origin\+`\//g, () => (links++, `\`${site}/`))
+    .replace(/`RPG Math`/g, () => (names++, `\`${APP_NAME}\``));
   if (next !== text) fs.writeFileSync(file, next);
 }
 if (!links) fail('Tautan email tidak ditemukan. Kode game mungkin berubah, apk.mjs perlu disesuaikan.');
+
+if (!names) fail('Nama game tidak ditemukan. Kode game mungkin berubah, apk.mjs perlu disesuaikan.');
+const page = path.join(www, 'index.html');
+fs.writeFileSync(page, fs.readFileSync(page, 'utf8').replace(/<title>[^<]*<\/title>/, `<title>${APP_NAME}</title>`));
 
 // 3. Buat proyek Android dengan Capacitor
 fs.writeFileSync(path.join(work, 'package.json'), JSON.stringify({ name: 'rpg-math-apk', version: '1.0.0', private: true }));
@@ -80,12 +88,10 @@ function edit(file, pairs) {
 for (const f of fs.readdirSync(res, { recursive: true })) {
   if (/(splash|ic_launcher\w*)\.png$/.test(f) || /drawable.*ic_launcher_\w+\.xml$/.test(f)) fs.rmSync(path.join(res, f));
 }
-const line = (d, color, width) => `    <path android:pathData="${d}" android:strokeColor="${color}" android:strokeWidth="${width}" android:strokeLineCap="round"/>\n`;
+// Foto mengisi bagian ikon yang terlihat (72 dari 108dp)
+fs.copyFileSync('icon.png', path.join(res, 'drawable/app_icon.png'));
 fs.writeFileSync(path.join(res, 'drawable/ic_launcher_foreground.xml'), `<?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-  <group android:translateX="18.8" android:translateY="18.8" android:scaleX="1.1" android:scaleY="1.1">
-${line('M32,32c-6,-9 -20,-9 -20,0s14,9 20,0 20,-9 20,0 -14,9 -20,0z', '#eab94d', 5)}${line('M32,8v48', '#5fe4f2', 3)}${line('M26,46h12', '#5fe4f2', 3)}  </group>
-</vector>
+<inset xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@drawable/app_icon" android:inset="16%"/>
 `);
 for (const f of ['ic_launcher.xml', 'ic_launcher_round.xml']) {
   edit(path.join(res, 'mipmap-anydpi-v26', f), [['@mipmap/ic_launcher_foreground', '@drawable/ic_launcher_foreground']]);
@@ -127,7 +133,7 @@ fs.rmSync(ks);
 // 7. Terbitkan sebagai GitHub Release, supaya bisa diunduh langsung dari HP
 const tag = `apk-${run}`;
 if (spawnSync('gh', ['release', 'view', tag], { stdio: 'ignore' }).status !== 0) {
-  sh('Buat release', 'gh', ['release', 'create', tag, '--title', `RPG Math 1.0.${run}`, '--notes', 'Unduh rpg-math.apk, lalu buka di HP Android (Android 8 ke atas).', '--latest'], { cwd: process.cwd() });
+  sh('Buat release', 'gh', ['release', 'create', tag, '--title', `${APP_NAME} 1.0.${run}`, '--notes', 'Unduh rpg-math.apk, lalu buka di HP Android (Android 8 ke atas).', '--latest'], { cwd: process.cwd() });
 }
 sh('Unggah APK', 'gh', ['release', 'upload', tag, apk, '--clobber'], { cwd: process.cwd() });
 console.log(`::notice::APK 1.0.${run} siap (${(fs.statSync(apk).size / 1e6).toFixed(1)} MB): https://github.com/${owner}/${repo}/releases/latest/download/rpg-math.apk`);
