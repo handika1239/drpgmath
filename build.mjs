@@ -2,21 +2,41 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-// Ekstrak satu-satunya zip di halaman utama repo ke _site
+// Ekstrak semua zip di halaman utama repo ke _site: satu zip utama (berisi index.html), sisanya tambahan
 function fail(message) {
   console.log(`::error::${message}`);
   process.exit(1);
 }
-const zips = fs.readdirSync('.').filter(f => f.toLowerCase().endsWith('.zip'));
-if (zips.length !== 1) fail(`Harus ada tepat satu file .zip di halaman utama repo, ditemukan ${zips.length}.`);
-execFileSync('unzip', ['-q', './' + zips[0], '-d', '_src'], { stdio: 'inherit' });
-const found = fs.readdirSync('_src', { recursive: true })
-  .filter(f => path.basename(f) === 'index.html' && !f.includes('node_modules'))
-  .sort((a, b) => a.split('/').length - b.split('/').length);
-if (!found.length) fail('index.html tidak ditemukan di dalam zip.');
-const root = path.dirname(path.join('_src', found[0]));
+const zips = fs.readdirSync('.').filter(f => f.toLowerCase().endsWith('.zip')).sort();
+if (!zips.length) fail('Tidak ada file .zip di halaman utama repo.');
+let mains = [];
+const extra = [];
+for (const [i, zip] of zips.entries()) {
+  const dir = path.join('_src', String(i));
+  fs.mkdirSync(dir, { recursive: true });
+  execFileSync('unzip', ['-q', './' + zip, '-d', dir], { stdio: 'inherit' });
+  const found = fs.readdirSync(dir, { recursive: true })
+    .filter(f => path.basename(f) === 'index.html' && !f.includes('node_modules'))
+    .sort((a, b) => a.split('/').length - b.split('/').length);
+  if (!found.length) { extra.push(dir); continue; }
+  mains.push({ zip, dir: path.dirname(path.join(dir, found[0])) });
+}
+if (!mains.length) fail('index.html tidak ditemukan di dalam zip.');
+// Kalau zip lama masih ada, pakai zip pecahan (yang membawa _files.txt)
+if (mains.length > 1) mains = mains.filter(m => fs.existsSync(path.join(m.dir, '_files.txt')));
+if (mains.length !== 1) fail(`Ada lebih dari satu zip utama: ${zips.join(', ')}. Hapus yang lama.`);
+console.log(`Zip utama: ${mains[0].zip}`);
+const root = mains[0].dir;
 if (fs.existsSync(path.join(root, 'package.json'))) fail('Zip ini berisi source code, bukan hasil build.');
 fs.renameSync(root, '_site');
+for (const dir of extra) fs.cpSync(dir, '_site', { recursive: true, force: false });
+// Zip utama membawa daftar file, supaya zip tambahan yang tertinggal langsung ketahuan
+const list = path.join('_site', '_files.txt');
+if (fs.existsSync(list)) {
+  const lost = fs.readFileSync(list, 'utf8').split('\n').filter(f => f && !fs.existsSync(path.join('_site', f)));
+  if (lost.length) fail(`${lost.length} file game tidak ada, misalnya ${lost[0]}. Pastikan semua zip dari versi yang sama sudah diunggah.`);
+  fs.rmSync(list);
+}
 
 // "" untuk domain sendiri atau USERNAME.github.io, "/nama-repo" untuk repo biasa
 const base = (process.env.BASE_PATH || '').replace(/\/+$/, '');
@@ -60,11 +80,9 @@ patch('aset di index.html', [html], /(src|href)="\.?\/(?!\/)/g, (_, a) => `${a}=
 if (base) {
   patch('font di CSS', css, /url\((["']?)\/assets\//g, (_, q) => `url(${q}${base}/assets/`);
   patch('pemuat modul', js, /function\((\w+)\)\{return`\/`\+\1\}/g, (_, v) => `function(${v}){return\`${base}/\`+${v}}`);
-  // BrowserRouter dikenali dari isi fungsinya karena namanya diacak saat minify
-  const main = js.find(f => /function [\w$]+\(\{basename:\w+,children:\w+,useTransitions:\w+,window:\w+\}\)/.test(read(f)));
-  const router = main && read(main).match(/function ([\w$]+)\(\{basename:\w+,children:\w+,useTransitions:\w+,window:\w+\}\)/)[1];
-  const call = `(${router},{children:`;
-  patch('basename router', main ? [main] : [], new RegExp(call.replace(/[$(){}]/g, '\\$&'), 'g'), `(${router},{basename:\`${base}\`,children:`);
+  // BrowserRouter dikenali dari parameternya, karena namanya diacak saat minify
+  patch('basename router', js, /\(\{basename:(\w+),(children:\w+,useTransitions:\w+,window:\w+\}\))/g, (_, v, rest) => `({basename:${v}=\`${base}\`,${rest}`);
+  if (fs.existsSync(path.join(site, 'art'))) patch('gambar dan model', [...js, ...css], /([`"'(])\/art\//g, (_, q) => `${q}${base}/art/`);
   patch('tautan email', js, /location\.origin\+`\//g, () => `location.origin+\`${base}/`);
 }
 
@@ -80,7 +98,7 @@ if (fs.existsSync(manifestFile)) {
 
 // Pengganti _redirects milik Netlify: alamat seperti /login tetap membuka game
 fs.copyFileSync(html, path.join(site, '404.html'));
-fs.rmSync(path.join(site, '_redirects'), { force: true });
+for (const f of ['_redirects', '_headers']) fs.rmSync(path.join(site, f), { force: true });
 
 // Pastikan semua file yang dirujuk benar-benar ada
 const missing = new Set();

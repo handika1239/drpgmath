@@ -34,20 +34,39 @@ function sh(label, cmd, args, options = {}) {
 if (!fs.existsSync('icon.png')) fail('File icon.png tidak ditemukan di halaman utama repo.');
 
 // 1. Ekstrak zip
-const zips = fs.readdirSync('.').filter(f => f.toLowerCase().endsWith('.zip'));
-if (zips.length !== 1) fail(`Harus ada tepat satu file .zip di halaman utama repo, ditemukan ${zips.length}.`);
 fs.mkdirSync(work);
-execFileSync('unzip', ['-q', './' + zips[0], '-d', path.join(work, 'src')], { stdio: 'inherit' });
-const src = path.join(work, 'src');
-const found = fs.readdirSync(src, { recursive: true })
-  .filter(f => path.basename(f) === 'index.html' && !f.includes('node_modules'))
-  .sort((a, b) => a.split('/').length - b.split('/').length);
-if (!found.length) fail('index.html tidak ditemukan di dalam zip.');
-const root = path.dirname(path.join(src, found[0]));
-if (fs.existsSync(path.join(root, 'package.json'))) fail('Zip ini berisi source code, bukan hasil build.');
 const www = path.join(work, 'www');
+const zips = fs.readdirSync('.').filter(f => f.toLowerCase().endsWith('.zip')).sort();
+if (!zips.length) fail('Tidak ada file .zip di halaman utama repo.');
+let mains = [];
+const extra = [];
+for (const [i, zip] of zips.entries()) {
+  const dir = path.join(work, 'src', String(i));
+  fs.mkdirSync(dir, { recursive: true });
+  execFileSync('unzip', ['-q', './' + zip, '-d', dir], { stdio: 'inherit' });
+  const found = fs.readdirSync(dir, { recursive: true })
+    .filter(f => path.basename(f) === 'index.html' && !f.includes('node_modules'))
+    .sort((a, b) => a.split('/').length - b.split('/').length);
+  if (!found.length) { extra.push(dir); continue; }
+  mains.push({ zip, dir: path.dirname(path.join(dir, found[0])) });
+}
+if (!mains.length) fail('index.html tidak ditemukan di dalam zip.');
+// Kalau zip lama masih ada, pakai zip pecahan (yang membawa _files.txt)
+if (mains.length > 1) mains = mains.filter(m => fs.existsSync(path.join(m.dir, '_files.txt')));
+if (mains.length !== 1) fail(`Ada lebih dari satu zip utama: ${zips.join(', ')}. Hapus yang lama.`);
+console.log(`Zip utama: ${mains[0].zip}`);
+const root = mains[0].dir;
+if (fs.existsSync(path.join(root, 'package.json'))) fail('Zip ini berisi source code, bukan hasil build.');
 fs.renameSync(root, www);
-fs.rmSync(path.join(www, '_redirects'), { force: true });
+for (const dir of extra) fs.cpSync(dir, www, { recursive: true, force: false });
+// Zip utama membawa daftar file, supaya zip tambahan yang tertinggal langsung ketahuan
+const list = path.join(www, '_files.txt');
+if (fs.existsSync(list)) {
+  const lost = fs.readFileSync(list, 'utf8').split('\n').filter(f => f && !fs.existsSync(path.join(www, f)));
+  if (lost.length) fail(`${lost.length} file game tidak ada, misalnya ${lost[0]}. Pastikan semua zip dari versi yang sama sudah diunggah.`);
+  fs.rmSync(list);
+}
+for (const f of ['_redirects', '_headers']) fs.rmSync(path.join(www, f), { force: true });
 
 // 2. Tautan di email konfirmasi dan reset password harus membuka situs web, bukan alamat internal APK
 let links = 0;
